@@ -1,4 +1,6 @@
 import streamlit as st
+import hmac
+import re
 import gspread
 import pandas as pd
 from google.oauth2.service_account import Credentials
@@ -7,8 +9,16 @@ st.set_page_config(page_title="Registro de hernias de hiato", layout="wide")
 st.title("Registro de hernias de hiato")
 st.warning("Entorno público de demostración. Solo datos ficticios. No introducir datos de pacientes reales.")
 cols = ["NHC","FECHA_IQ","LUGAR_CIRUGIA","TIPO_HERNIA","VOLVULO_GASTRICO","EDAD","SEXO","IMC","ASA","INDICACION","DISFAGIA_PRE","PIROSIS_PRE","REGURGITACION_PRE"]
-if "demo" not in st.session_state:
-    st.session_state.demo = []
+def connect(write=False):
+    scope = "https://www.googleapis.com/auth/spreadsheets" + ("" if write else ".readonly")
+    creds = Credentials.from_service_account_info(dict(st.secrets["gcp_service_account"]), scopes=[scope])
+    return gspread.authorize(creds).open_by_key(st.secrets["spreadsheet_id"])
+
+password = st.sidebar.text_input("Clave de edición", type="password")
+expected = str(st.secrets.get("editor_password", ""))
+can_write = bool(expected) and hmac.compare_digest(password, expected)
+st.sidebar.caption("Edición habilitada" if can_write else "Modo de solo lectura")
+
 tab, form, pits = st.tabs(["REGISTRO CLÍNICO","PREOPERATORIO","PITS-AI"])
 with tab:
     if st.button("Comprobar conexión con Google Sheets"):
@@ -19,7 +29,16 @@ with tab:
             st.success("Conexión de lectura correcta.")
         except Exception:
             st.error("No se pudo conectar. Comprueba los secretos y permisos.")
-    st.dataframe(pd.DataFrame(st.session_state.demo, columns=cols), hide_index=True, use_container_width=True)
+    try:
+        book = connect()
+        patients = pd.DataFrame(book.worksheet("PACIENTES").get_all_records())
+        st.metric("Pacientes registrados", len(patients))
+        if not patients.empty:
+            patients = patients.sort_values("FECHAINTERVENCION", ascending=False)
+        st.dataframe(patients, hide_index=True, use_container_width=True)
+    except Exception:
+        st.error("No se pudo leer el registro.")
+
 with form:
     with st.form("preop"):
         nhc = st.text_input("Identificador ficticio (NHC)", placeholder="DEMO-001")
@@ -36,13 +55,26 @@ with form:
         asa = d.selectbox("ASA", ["I","II","III","IV"],index=None)
         indicacion = st.selectbox("Indicación", ["ERGE","Hernia de hiato","Hernia + ERGE","Anemia","Intolerancia oral","Otros"],index=None)
         sintomas = [st.radio(s,["SÍ","NO","NS"],horizontal=True,index=None) for s in ["Disfagia","Pirosis","Regurgitación"]]
-        if st.form_submit_button("Guardar caso ficticio"):
-            if not nhc.startswith("DEMO-") or not all([lugar,tipo,volvulo]):
+        if st.form_submit_button("Guardar caso ficticio", disabled=not can_write):
+            if not re.fullmatch(r"DEMO-[0-9]{1,12}", nhc) or not all([lugar,tipo,volvulo]):
                 st.error("Utiliza un identificador DEMO- y completa hospital, tipo y vólvulo.")
-            elif any(r[0]==nhc for r in st.session_state.demo):
-                st.error("Identificador duplicado.")
-            else:
-                st.session_state.demo.append([nhc,str(fecha),lugar,tipo,volvulo,edad,sexo,imc,asa,indicacion,*sintomas])
-                st.success("Caso guardado temporalmente en esta sesión.")
+            elif can_write:
+                try:
+                    book = connect(write=True)
+                    p = book.worksheet("PACIENTES")
+                    pre = book.worksheet("PREOPERATORIO")
+                    if nhc in p.col_values(1) or nhc in pre.col_values(1):
+                        st.error("Identificador duplicado.")
+                    else:
+                        def cells(values):
+                            return [{"userEnteredValue": {"numberValue": v} if isinstance(v, (int, float)) else {"stringValue": str(v or "")}} for v in values]
+                        book.batch_update({"requests": [
+                            {"appendCells": {"sheetId": p.id, "rows": [{"values": cells([nhc, str(fecha), lugar, tipo, volvulo, sexo, edad, imc, asa])}], "fields": "userEnteredValue"}},
+                            {"appendCells": {"sheetId": pre.id, "rows": [{"values": cells([nhc, "", indicacion, *sintomas])}], "fields": "userEnteredValue"}}
+                        ]})
+                        st.success("Caso guardado permanentemente. Recarga para verlo en el registro.")
+                except Exception:
+                    st.error("No se pudo guardar. Comprueba permisos de escritura y configuración.")
+
 with pits:
     st.info("Módulo de segmentación pendiente de desarrollo.")
