@@ -82,6 +82,7 @@ if st.session_state.page == "PREOPERATORIO":
         a,b = st.columns(2)
         tipo = a.radio("Tipo de hernia de hiato", ["I","II","III","IV"], horizontal=True, index=None)
         volvulo = b.radio("Vólvulo gástrico", ["SÍ","NO"], horizontal=True, index=None)
+        urgente = st.radio("Ingreso urgente", ["SÍ","NO"], horizontal=True, index=None, key="ingreso_urgente") if volvulo == "SÍ" else None
         a,b,c,d = st.columns(4)
         edad = a.number_input("Edad", min_value=0,max_value=120,value=None)
         sexo = b.radio("Sexo", ["HOMBRE","MUJER"], horizontal=True, index=None)
@@ -108,7 +109,7 @@ if st.session_state.page == "PREOPERATORIO":
                         def cells(values):
                             return [{"userEnteredValue": {"numberValue": v} if isinstance(v, (int, float)) else {"stringValue": str(v or "")}} for v in values]
                         book.batch_update({"requests": [
-                            {"appendCells": {"sheetId": p.id, "rows": [{"values": cells([nhc, str(fecha), lugar, tipo, volvulo, sexo, edad, imc, asa])}], "fields": "userEnteredValue"}},
+                            {"appendCells": {"sheetId": p.id, "rows": [{"values": cells([nhc, str(fecha), lugar, tipo, volvulo, sexo, edad, imc, asa, "", "", "", urgente])}], "fields": "userEnteredValue"}},
                             {"appendCells": {"sheetId": pre.id, "rows": [{"values": cells([nhc, otro.strip(), "; ".join(indicacion), *sintomas])}], "fields": "userEnteredValue"}}
                         ]})
                         st.session_state.saved_notice = True
