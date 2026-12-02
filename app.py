@@ -14,10 +14,31 @@ def connect(write=False):
     creds = Credentials.from_service_account_info(dict(st.secrets["gcp_service_account"]), scopes=[scope])
     return gspread.authorize(creds).open_by_key(st.secrets["spreadsheet_id"])
 
-password = st.sidebar.text_input("Clave de edición", type="password")
 expected = str(st.secrets.get("editor_password", ""))
-can_write = bool(expected) and hmac.compare_digest(password, expected)
-st.sidebar.caption("Edición habilitada" if can_write else "Modo de solo lectura")
+if "editor_authenticated" not in st.session_state:
+    st.session_state.editor_authenticated = False
+with st.sidebar:
+    if not expected:
+        st.warning("Falta configurar editor_password en Secrets.")
+    elif not st.session_state.editor_authenticated:
+        with st.form("editor_login", clear_on_submit=True):
+            password = st.text_input("Clave de edición", type="password")
+            submitted = st.form_submit_button("Iniciar sesión")
+        if submitted:
+            if hmac.compare_digest(password.encode("utf-8"), expected.encode("utf-8")):
+                st.session_state.editor_authenticated = True
+                st.rerun()
+            else:
+                st.error("Contraseña incorrecta.")
+    else:
+        if st.button("Cerrar sesión"):
+            st.session_state.editor_authenticated = False
+            st.rerun()
+    can_write = bool(expected) and st.session_state.editor_authenticated
+    if can_write:
+        st.success("Edición habilitada")
+    else:
+        st.caption("Modo de solo lectura")
 
 tab, form, pits = st.tabs(["REGISTRO CLÍNICO","PREOPERATORIO","PITS-AI"])
 with tab:
