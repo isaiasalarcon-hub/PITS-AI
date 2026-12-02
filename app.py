@@ -40,8 +40,21 @@ with st.sidebar:
     else:
         st.caption("Modo de solo lectura")
 
-tab, form, pits = st.tabs(["REGISTRO CLÍNICO","PREOPERATORIO","PITS-AI"])
-with tab:
+if "page" not in st.session_state:
+    st.session_state.page = "REGISTRO CLÍNICO"
+def navigate(page):
+    st.session_state.page = page
+    st.session_state.scroll_top = True
+if st.session_state.pop("scroll_top", False):
+    import streamlit.components.v1 as components
+    components.html("""<script>try { const d=window.parent.document; const e=d.querySelector('[data-testid="stMain"]') || d.querySelector('[data-testid="stAppViewContainer"]'); if(e) e.scrollTo(0,0); window.parent.scrollTo(0,0); } catch(e) {}</script>""", height=0)
+if st.session_state.pop("saved_notice", False):
+    st.success("Caso guardado permanentemente.")
+nav = st.columns(3)
+for col, name in zip(nav, ["REGISTRO CLÍNICO","PREOPERATORIO","PITS-AI"]):
+    col.button(name, on_click=navigate, args=(name,), use_container_width=True, type="primary" if st.session_state.page == name else "secondary")
+
+if st.session_state.page == "REGISTRO CLÍNICO":
     if st.button("Comprobar conexión con Google Sheets"):
         try:
             creds = Credentials.from_service_account_info(dict(st.secrets["gcp_service_account"]), scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"])
@@ -60,8 +73,8 @@ with tab:
     except Exception:
         st.error("No se pudo leer el registro.")
 
-with form:
-    with st.form("preop"):
+if st.session_state.page == "PREOPERATORIO":
+    with st.container():
         nhc = st.text_input("Identificador ficticio (NHC)", placeholder="DEMO-001")
         a,b = st.columns(2)
         fecha = a.date_input("Fecha de cirugía")
@@ -71,14 +84,19 @@ with form:
         volvulo = b.radio("Vólvulo gástrico", ["SÍ","NO"], horizontal=True, index=None)
         a,b,c,d = st.columns(4)
         edad = a.number_input("Edad", min_value=0,max_value=120,value=None)
-        sexo = b.selectbox("Sexo", ["Hombre","Mujer"], index=None)
+        sexo = b.radio("Sexo", ["HOMBRE","MUJER"], horizontal=True, index=None)
         imc = c.number_input("IMC",min_value=0.0,value=None)
         asa = d.selectbox("ASA", ["I","II","III","IV"],index=None)
-        indicacion = st.selectbox("Indicación", ["ERGE","Hernia de hiato","Hernia + ERGE","Anemia","Intolerancia oral","Otros"],index=None)
+        indicacion = st.pills("Indicación", ["ERGE","DISFAGIA","DOLOR","ANEMIA","OTRO"], selection_mode="multi")
+        otro = st.text_input("Especificar otra indicación") if "OTRO" in indicacion else ""
         sintomas = [st.radio(s,["SÍ","NO","NS"],horizontal=True,index=None) for s in ["Disfagia","Pirosis","Regurgitación"]]
-        if st.form_submit_button("Guardar caso ficticio", disabled=not can_write):
+        guardar, cerrar = st.columns(2)
+        cerrar.button("Cerrar", on_click=navigate, args=("REGISTRO CLÍNICO",), use_container_width=True)
+        if guardar.button("Guardar caso ficticio", disabled=not can_write, use_container_width=True):
             if not re.fullmatch(r"DEMO-[0-9]{1,12}", nhc) or not all([lugar,tipo,volvulo]):
                 st.error("Utiliza un identificador DEMO- y completa hospital, tipo y vólvulo.")
+            elif "OTRO" in indicacion and not otro.strip():
+                st.error("Especifica la otra indicación.")
             elif can_write:
                 try:
                     book = connect(write=True)
@@ -91,11 +109,13 @@ with form:
                             return [{"userEnteredValue": {"numberValue": v} if isinstance(v, (int, float)) else {"stringValue": str(v or "")}} for v in values]
                         book.batch_update({"requests": [
                             {"appendCells": {"sheetId": p.id, "rows": [{"values": cells([nhc, str(fecha), lugar, tipo, volvulo, sexo, edad, imc, asa])}], "fields": "userEnteredValue"}},
-                            {"appendCells": {"sheetId": pre.id, "rows": [{"values": cells([nhc, "", indicacion, *sintomas])}], "fields": "userEnteredValue"}}
+                            {"appendCells": {"sheetId": pre.id, "rows": [{"values": cells([nhc, otro.strip(), "; ".join(indicacion), *sintomas])}], "fields": "userEnteredValue"}}
                         ]})
-                        st.success("Caso guardado permanentemente. Recarga para verlo en el registro.")
+                        st.session_state.saved_notice = True
+                        navigate("REGISTRO CLÍNICO")
+                        st.rerun()
                 except Exception:
                     st.error("No se pudo guardar. Comprueba permisos de escritura y configuración.")
 
-with pits:
+if st.session_state.page == "PITS-AI":
     st.info("Módulo de segmentación pendiente de desarrollo.")
